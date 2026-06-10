@@ -1,6 +1,6 @@
 # ARC Opportunities Tracker
 
-This code was written by Qwen 3.6 in Claude code.
+This code was written by Qwen 3.6 in Claude code. It may work. It may set your computer on fire. It seems to work in a sandboxed VM.
 
 ## Steps:
 
