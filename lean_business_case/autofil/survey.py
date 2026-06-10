@@ -331,15 +331,26 @@ def survey(docx_path: str) -> FormStructure:
     return structure
 
 
+def _is_signoff_header_row(cells: list) -> bool:
+    """Check if a row of cells is the sign-off header (Role/Name/Signature/Date)."""
+    labels = [c.label for c in cells if c.label]
+    return any(l in labels for l in ["Name", "Signature", "Role", "Date"])
+
+
 def _fix_table_sections(structure: FormStructure) -> None:
     """Assign sections to tables, with known overrides for signoff/approval."""
     section_map: dict[int, tuple[str, str]] = {}
 
-    # 1. Approval/version tables → metadata
+    # 1. Approval/version tables → metadata, and mark ALL cells as non-editable
     for table in structure.tables:
         first_label = table.cells[0].label if table.cells else ""
         if "Approval" in first_label or "Version" in first_label:
             section_map[table.table_index] = ("metadata", "Approval History")
+            # These tables are for human sign-offs only — classify all cells as labels
+            for cell in table.cells:
+                if cell.field_type not in ("label", "table_header", "section_header"):
+                    cell.field_type = "label"
+                    cell.content_type = "header"
 
     # 2. Sign-off tables: identify by role/label cells inside them
     signoff_labels = {
@@ -357,7 +368,27 @@ def _fix_table_sections(structure: FormStructure) -> None:
                     section_map[table.table_index] = val
                     break
 
-    # 3. Remaining tables: inherit from first editable cell
+    # 3. Sign-off tables with Name/Signature columns: mark those columns as non-editable
+    for table in structure.tables:
+        # Build row -> cells lookup
+        by_row: dict[int, list] = {}
+        for cell in table.cells:
+            by_row.setdefault(cell.row, []).append(cell)
+        # Find the sign-off header row (contains "Name" or "Signature" label)
+        signoff_row_idx = None
+        for row_idx, row_cells in sorted(by_row.items()):
+            if _is_signoff_header_row(row_cells):
+                signoff_row_idx = row_idx
+                break
+        # Mark all editable cells after the sign-off header row as labels
+        if signoff_row_idx is not None:
+            for cell in table.cells:
+                if cell.field_type not in ("label", "table_header", "section_header"):
+                    if cell.row > signoff_row_idx:
+                        cell.field_type = "label"
+                        cell.content_type = "header"
+
+    # 4. Remaining tables: inherit from first editable cell
     for table in structure.tables:
         if table.table_index in section_map:
             continue
@@ -368,7 +399,7 @@ def _fix_table_sections(structure: FormStructure) -> None:
         else:
             section_map[table.table_index] = ("metadata", "metadata")
 
-    # 4. Apply
+    # 5. Apply
     for table in structure.tables:
         if table.table_index in section_map:
             sec, label = section_map[table.table_index]
